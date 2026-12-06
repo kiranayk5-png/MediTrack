@@ -129,13 +129,20 @@ describe('inventory reconciliation workflow', () => {
     const response = await request(app).post('/api/reconciliations/41/approve').set('Cookie', cookie({ role: 'pharmacy_manager', userId: 22 })).expect(200);
     expect(response.body).toMatchObject({ status: 'approved', adjustedItems: 1 });
     const update = conn.execute.mock.calls.find(([sql]) => sql.includes('UPDATE inventory SET quantity_on_hand'));
+    expect(update[0]).toContain('WHERE pharmacy_id=? AND batch_id=? AND quantity_on_hand=?');
+    expect(update[0]).not.toMatch(/UPDATE\s+(medicine_batches|recall_records)/i);
     expect(update[1]).toEqual([8, 2, 81, 10]);
     const history = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO stock_history'));
     expect(history[0]).toContain("'adjustment'");
     expect(history[1]).toEqual([2, 81, 22, -2, 8, 41, 'missing_stock: Physical stock count']);
-    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO audit_logs'))).toBe(true);
+    const audit = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO audit_logs'));
+    expect(audit).toBeTruthy();
+    const auditDetails = JSON.parse(audit[1][5]);
+    expect(auditDetails).toMatchObject({ requesterId: 13, approverId: 22, adjustments: [{ batchId: 81, originalQuantity: 10, correctedQuantity: 8, difference: -2, reasonCode: 'missing_stock' }] });
     expect(conn.commit).toHaveBeenCalledTimes(1);
     expect(conn.rollback).not.toHaveBeenCalled();
+    expect(conn.execute.mock.calls.find(([sql]) => sql.includes('FROM inventory_reconciliation_sessions WHERE id=? FOR UPDATE'))[0]).toContain('FOR UPDATE');
+    expect(conn.execute.mock.calls.find(([sql]) => sql.includes('FROM inventory_reconciliation_items ri JOIN inventory i'))[0]).toContain('FOR UPDATE');
   });
 
   test('rolls back quantity change if the stock-history write fails', async () => {
@@ -164,6 +171,56 @@ describe('inventory reconciliation workflow', () => {
     expect(conn.execute.mock.calls.some(([sql]) => sql.includes('UPDATE inventory SET'))).toBe(false);
     expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO stock_history'))).toBe(false);
     expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  test('request owner can cancel a pending request without changing inventory and records an audit event', async () => {
+    const conn = connection({ session: submittedSession({ createdBy: 12 }) }); pool.getConnection.mockResolvedValue(conn);
+    const response = await request(app).post('/api/reconciliations/41/cancel').set('Cookie', cookie()).expect(200);
+    expect(response.body).toMatchObject({ id: 41, status: 'cancelled' });
+    const update = conn.execute.mock.calls.find(([sql]) => sql.includes("SET status='cancelled'"));
+    expect(update[1]).toEqual([12, 41, 2]);
+    expect(update[0]).toContain("status IN ('draft','submitted')");
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('UPDATE inventory SET'))).toBe(false);
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO stock_history'))).toBe(false);
+    const audit = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO audit_logs'));
+    expect(audit[1][2]).toBe('inventory.reconciliation.cancelled');
+    expect(JSON.parse(audit[1][5])).toEqual({ previousStatus: 'submitted', requesterId: 12 });
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  test('prevents another staff member from cancelling a request', async () => {
+    const conn = connection({ session: submittedSession({ createdBy: 13 }) }); pool.getConnection.mockResolvedValue(conn);
+    const response = await request(app).post('/api/reconciliations/41/cancel').set('Cookie', cookie({ userId: 12 })).expect(403);
+    expect(response.body.error.code).toBe('RECONCILIATION_OWNER_REQUIRED');
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes("SET status='cancelled'"))).toBe(false);
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not allow cancellation after a final decision or stale result', async () => {
+    for (const status of ['approved', 'rejected', 'stale', 'cancelled']) {
+      const conn = connection({ session: submittedSession({ status, createdBy: 12 }) }); pool.getConnection.mockResolvedValue(conn);
+      const response = await request(app).post('/api/reconciliations/41/cancel').set('Cookie', cookie()).expect(409);
+      expect(response.body.error.code).toBe('INVALID_RECONCILIATION_STATE');
+      expect(conn.execute.mock.calls.some(([sql]) => sql.includes("SET status='cancelled'"))).toBe(false);
+      expect(conn.rollback).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('a failed conditional stock update rolls back and cannot partially adjust quantities', async () => {
+    const conn = connection();
+    conn.execute.mockImplementation(async (sql) => {
+      if (sql.includes('FROM inventory_reconciliation_sessions WHERE id=? FOR UPDATE')) return [[submittedSession()], []];
+      if (sql.includes('FROM inventory_reconciliation_items ri JOIN inventory i')) return [[currentItem()], []];
+      if (sql.includes('UPDATE inventory SET quantity_on_hand')) return [{ affectedRows: 0 }, []];
+      return [{ affectedRows: 1 }, []];
+    });
+    pool.getConnection.mockResolvedValue(conn);
+    const response = await request(app).post('/api/reconciliations/41/approve').set('Cookie', cookie({ role: 'pharmacy_manager', userId: 22 })).expect(409);
+    expect(response.body.error.code).toBe('STALE_RECONCILIATION');
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO stock_history'))).toBe(false);
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO audit_logs'))).toBe(false);
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
   });
 
   test('submission requires a reason for every non-zero discrepancy', async () => {

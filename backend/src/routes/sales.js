@@ -46,6 +46,7 @@ router.post('/', allowRoles('platform_admin', 'pharmacy_manager', 'pharmacist'),
                 EXISTS(SELECT 1 FROM recall_records rr WHERE rr.pharmacy_id=b.pharmacy_id AND rr.medicine_id=b.medicine_id
                   AND rr.status <> 'closed' AND (rr.batch_id IS NULL OR rr.batch_id=b.id)) AS recalled
          FROM inventory i JOIN medicine_batches b ON b.id=i.batch_id AND b.pharmacy_id=i.pharmacy_id
+         JOIN medicines m ON m.id=b.medicine_id AND m.is_active=1
          WHERE i.pharmacy_id=? AND b.medicine_id=? AND b.expiry_date >= CURDATE() AND i.quantity_on_hand > 0
          ORDER BY b.expiry_date ASC, b.id ASC FOR UPDATE`, [pharmacyId, medicineId],
       );

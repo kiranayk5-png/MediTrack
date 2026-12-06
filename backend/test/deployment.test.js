@@ -33,7 +33,7 @@ describe('deployment configuration helpers', () => {
   });
 
   test('enables verified TLS with a provider CA and never disables certificate checks', () => {
-    const options = createMysqlTlsOptions({ enabled: true, ca: 'test provider CA' });
+    const options = createMysqlTlsOptions({ ssl: true, sslCa: 'test provider CA' });
     expect(options).toMatchObject({ rejectUnauthorized: true, minVersion: 'TLSv1.2', ca: 'test provider CA' });
   });
 
@@ -42,7 +42,7 @@ describe('deployment configuration helpers', () => {
     const caFile = path.join(directory, 'provider-ca.pem');
     try {
       fs.writeFileSync(caFile, 'test certificate authority');
-      expect(createMysqlTlsOptions({ enabled: true, caFile })).toMatchObject({
+      expect(createMysqlTlsOptions({ ssl: true, sslCaFile: caFile })).toMatchObject({
         rejectUnauthorized: true,
         minVersion: 'TLSv1.2',
         ca: 'test certificate authority',

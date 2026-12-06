@@ -31,7 +31,13 @@ test('medicines, inventory and checkout retain live API workflows and accessible
   assert.match(medicines, /api\(`\/medicines\?page=/);
   assert.match(medicines, /aria-sort=/);
   assert.match(medicines, /\/medicines\/\$\{modal\.id\}\/batches/);
-  assert.match(inventory, /api\(`\/inventory\?page=/);
+  assert.match(medicines, /\/medicines\/\$\{medicine\.id\}\/status/);
+  assert.match(medicines, /method: 'DELETE'/);
+  assert.match(medicines, /\/medicines\/batches\/\$\{modal\.batch\.id\}/);
+  assert.match(medicines, /\/medicines\/batches\/\$\{batch\.id\}/);
+  assert.match(medicines, /aria-label=\{`Delete \$\{medicine\.name\}`\}/);
+  assert.match(medicines, /<Trash2 size=/);
+  assert.match(inventory, /api\(\s*`\/inventory\?page=/);
   assert.match(inventory, /\/inventory\/\$\{row\.batchId\}\/history/);
   assert.match(inventory, /navigate\('\/reconciliation'/);
   assert.match(sales, /api\('\/sales', json\('POST', payload\)\)/);
@@ -39,6 +45,12 @@ test('medicines, inventory and checkout retain live API workflows and accessible
   assert.match(sales, /FEFO allocate eligible batches/);
   assert.match(sales, /No catalogue matches/);
   assert.doesNotMatch(sales, /estimatedPrice|mockSale|fakeInventory/i);
+});
+
+test('global medicine activation controls are administrator-only in the interface and request payload', async () => {
+  const medicines = await readFile(new URL('./pages/MedicinesPage.jsx', import.meta.url), 'utf8');
+  assert.match(medicines, /user\?\.role === 'platform_admin' && <Field label="Status">/);
+  assert.match(medicines, /user\?\.role === 'platform_admin' \? form : Object\.fromEntries\(Object\.entries\(form\)\.filter\(\(\[key\]\) => key !== 'isActive'\)\)/);
 });
 
 test('remaining modules retain their live API sources and permission-aware workflows', async () => {
@@ -68,7 +80,7 @@ test('remaining modules retain their live API sources and permission-aware workf
   assert.match(forecasts, /Review historical coverage/);
   assert.match(forecasts, /No forecasts generated/);
   assert.doesNotMatch(forecasts, /confidence score|forecast accuracy/i);
-  assert.match(reports, /api\(`\/reports\/\$\{tab\}\?format=csv`/);
+  assert.match(reports, /api\(\s*`\/reports\/\$\{tab\}\?format=csv`/);
   assert.match(reports, /role="tablist"/);
   assert.match(staff, /api\('\/staff\/roles'\)/);
   assert.match(staff, /<Modal title=\{editing \? 'Edit staff account'/);
@@ -77,4 +89,8 @@ test('remaining modules retain their live API sources and permission-aware workf
   assert.match(notifications, /listNotifications\(/);
   assert.match(reconciliation, /canReviewReconciliation\(user, detail\)/);
   assert.match(reconciliation, /You cannot approve your own count/);
+  assert.match(reconciliation, /canCancelReconciliation\(user, detail\)/);
+  assert.match(reconciliation, /buildCancellationRequest\(sessionId\)/);
+  assert.match(reconciliation, /result\?\.status !== 'cancelled'/);
+  assert.match(reconciliation, /loadDetail\(sessionId\)/);
 });

@@ -42,8 +42,8 @@ test('small screens keep wide data intentional, controls touch sized, and dialog
 test('reports keep all report types and columns available with mobile-sized tabs and functional CSV export', () => {
   for (const type of ['inventory', 'sales', 'transfers', 'storage', 'forecasts']) assert.match(reports, new RegExp(`id: '${type}'`));
   assert.match(reports, /report-tabs-hint/);
-  assert.match(reports, /api\(`\/reports\/\$\{tab\}\?format=csv`/);
-  assert.match(reports, /className="data-table-wrap"\>\{reportTable\(tab, data\)\}/);
+  assert.match(reports, /api\(\s*`\/reports\/\$\{tab\}\?format=csv`/);
+  assert.match(reports, /className="data-table-wrap">\s*\{reportTable\(tab, data\)\}/);
   assert.match(reports, /role="tablist"/);
   assert.match(reports, /Swipe for more report types/);
   assert.match(styles, /\.report-tabs button \{ min-height: 44px; padding: 0 13px; font-size: 11px;/);

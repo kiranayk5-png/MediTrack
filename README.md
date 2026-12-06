@@ -41,9 +41,9 @@ React + Vite (5173)
 - Demand forecasts derived from completed historical sales and current eligible stock. Each result reports its observation window, data-quality label, and method; sparse history is visibly marked limited or insufficient.
 - Scoped audit trail and CSV-capable inventory, sales, transfer, storage, and forecast reports.
 - Notification center with pharmacy-scoped expiry, low-stock, transfer-state, and storage-condition alerts; unread badge, category/severity/read-state filters, pagination, and safe read acknowledgements. A CSRF-origin-checked POST refresh idempotently materializes events; feed and count endpoints are read-only.
-- Inventory reconciliation with batch-level physical counts, signed discrepancy calculations, reason codes, saved drafts, immutable submission state, manager approval/rejection, self-approval prevention, stale-snapshot detection, transactional stock-history entries, and audit events.
+- Inventory reconciliation and correction requests with batch-level physical counts, signed discrepancy calculations, reason codes, saved drafts, pending review, requester cancellation, manager approval/rejection, self-approval prevention, stale-snapshot detection, transactional stock-history entries, and per-batch audit details.
 
-The additive migrations at `database/migrations/001_operational_modules.sql`, `database/migrations/002_notifications.sql`, `database/migrations/003_inventory_reconciliation.sql`, `database/migrations/004_auth_sessions.sql`, and `database/migrations/005_auth_session_cleanup_index.sql` create supporting workflow tables and indexes. Migration 004 adds the persistent `auth_sessions` registry; migration 005 adds its revoked-session cleanup index. Apply unapplied migrations only after a verified backup and explicit approval. Do not re-run seed data over an existing database.
+The additive migrations at `database/migrations/001_operational_modules.sql` through `database/migrations/006_reconciliation_cancellation.sql` create supporting workflow tables and indexes. Migration 004 adds the persistent `auth_sessions` registry; migration 005 adds its revoked-session cleanup index; migration 006 extends reconciliation sessions with cancellation status and requester/timestamp metadata. Apply unapplied migrations only after a verified backup and explicit approval. Do not re-run seed data over an existing database.
 
 ## Role-based access
 
@@ -132,7 +132,8 @@ Deployment is manual. Do not import `database/seed.sql` into a production databa
 ### Cloud MySQL 8
 
 - Create a MySQL 8 database and a restricted runtime user. Permit network access only from the backend service/provider-approved egress addresses. Use a separate migration/admin identity for DDL; do not run the API as a database owner.
-- Apply `database/schema.sql` to the empty database, then manually apply these reviewed migrations in order: `database/migrations/001_operational_modules.sql`, `002_notifications.sql`, `003_inventory_reconciliation.sql`, `004_auth_sessions.sql`, and `005_auth_session_cleanup_index.sql`. Confirm the migration state first and take a verified backup. The application never runs migrations automatically.
+- Apply `database/schema.sql` to the empty database, then manually apply these reviewed migrations in order: `database/migrations/001_operational_modules.sql`, `002_notifications.sql`, `003_inventory_reconciliation.sql`, `004_auth_sessions.sql`, `005_auth_session_cleanup_index.sql`, and `006_reconciliation_cancellation.sql`. Confirm the migration state first and take a verified backup. The application never runs migrations automatically.
+- Release ordering for an existing online database: take and validate a restorable backup, confirm which migrations are already present, then apply only the missing approved migrations through 006 and verify them before deploying the backend version that reads/writes cancellation fields. Deploy the frontend after the backend is healthy. Stop if schema verification fails; never rerun seed data or replay an already-applied migration.
 - Configure verified TLS: set `DB_SSL=true`, and, when the provider requires a custom CA, set exactly one of `DB_SSL_CA` (provider CA PEM text) or `DB_SSL_CA_FILE` (path to the CA certificate available to the Render service). TLS uses at least TLS 1.2 and rejects untrusted certificates; there is no insecure verification bypass. Production startup fails if `DB_SSL` is false.
 - Never import `database/seed.sql` into production. It contains fixed-ID fictional development accounts and public password hashes.
 
@@ -215,10 +216,12 @@ The session-store cleanup tests also use a mocked database pool. The cleanup com
 
 Latest automated verification in this workspace:
 
-- Backend: 114 tests passed across 16 suites, including mocked database access and deployment security configuration. Tests do not change MySQL records.
-- Frontend: 45 tests passed. Coverage includes deployment rewrite and credentialed API configuration, API-host handling, checkout payloads, reconciliation discrepancy/reviewer rules, role routing, pharmacy labels, notification filters/read actions, and mobile layout contracts. These are automated source/contract tests, not browser tests.
+- Backend: 135 tests passed across 17 suites, including mocked database access, reconciliation cancellation/approval safety, and deployment security configuration. Tests do not change MySQL records.
+- Frontend: 48 tests passed. Coverage includes deployment rewrite and credentialed API configuration, API-host handling, checkout payloads, reconciliation discrepancy/reviewer/cancellation rules, role routing, pharmacy labels, notification filters/read actions, and mobile layout contracts. These are automated source/contract tests.
 - Production build: `vite build` passed.
 - Session cleanup uses MySQL time for both expiry and revoked-session retention cutoffs. Tests mock the database and do not execute cleanup.
+
+Latest local browser verification used Playwright with installed Chrome against a restored scratch MySQL database. All 15 routes passed, with 60 responsive checks across desktop, laptop, tablet, and mobile sizes. There were no unhandled page exceptions, failed requests, server errors, horizontal overflow cases, or unreachable content. The run exercised medicine duplicate/status/deletion controls, batch duplicate/correction/deletion protection, reconciliation cancellation, notification read/filter behavior, pharmacist role and pharmacy scoping, and all five CSV report exports. A submitted sale, transfer, supplier/staff change, and storage reading were not performed. Screenshots and the detailed browser report are stored under the Git-ignored `coverage/phase4-browser/` directory. Browser checks ran against a scratch copy; they did not modify the configured demonstration database.
 
 ## Known limitations
 
@@ -233,7 +236,7 @@ Latest automated verification in this workspace:
 
 ## Future enhancements
 
-- Add browser-based end-to-end coverage for role-specific flows, session replay rejection, keyboard interaction, and responsive layouts.
+- Extend browser mutation coverage to a scratch POS sale, stock transfer, supplier/staff changes, and storage reading, plus keyboard checks across additional browser/device combinations.
 - Add a dedicated restricted cleanup database account and deployment-managed scheduling after operational approval.
 - Establish missing historical stock-history baselines through approved physical reconciliation; do not fabricate past movements.
 - Consider an external medicine authenticity service only if a trusted provider and verification workflow are selected.

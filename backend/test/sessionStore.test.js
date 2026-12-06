@@ -24,7 +24,8 @@ describe('persistent authentication session store', () => {
     expect(sql).toContain('JOIN users u');
     expect(sql).toContain('JOIN roles r');
     expect(sql).toContain('s.revoked_at IS NULL');
-    expect(sql).toContain('s.expires_at>CURRENT_TIMESTAMP(3)');
+    expect(sql).toContain('s.expires_at>UTC_TIMESTAMP(3)');
+    expect(sql).not.toContain('s.expires_at>CURRENT_TIMESTAMP(3)');
     expect(sql).toContain('u.is_active=TRUE');
     expect(params).toEqual(['7', hashTokenId('session-id')]);
   });
@@ -44,7 +45,7 @@ describe('persistent authentication session store', () => {
     const result = await cleanupSessions();
     const [expiredSql, expiredParams] = pool.execute.mock.calls[0];
     const [revokedSql, revokedParams] = pool.execute.mock.calls[1];
-    expect(expiredSql).toContain('expires_at <= CURRENT_TIMESTAMP(3)');
+    expect(expiredSql).toContain('expires_at <= UTC_TIMESTAMP(3)');
     expect(expiredSql).toContain('ORDER BY expires_at ASC');
     expect(expiredSql).toContain('LIMIT ?');
     expect(expiredParams).toEqual([config.authSessionCleanupBatchSize]);

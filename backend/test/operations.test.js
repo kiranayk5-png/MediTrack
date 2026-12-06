@@ -17,15 +17,22 @@ describe('catalogue, inventory, supplier and reporting operations', () => {
   beforeEach(() => { pool.execute.mockReset(); pool.getConnection.mockReset(); });
 
   test('medicine create and update use validated, parameterized values', async () => {
-    pool.execute.mockResolvedValueOnce([{ insertId: 501 }, []]);
+    const conn = { beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(), execute: jest.fn()
+      .mockResolvedValueOnce([[{ acquired: 1 }], []]).mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ insertId: 501 }, []]).mockResolvedValueOnce([{}, []]).mockResolvedValueOnce([[{ released: 1 }], []])
+      .mockResolvedValueOnce([[{ acquired: 1 }], []]).mockResolvedValueOnce([[{ isActive: 1 }], []]).mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([{}, []]).mockResolvedValueOnce([[{ released: 1 }], []]) };
+    pool.getConnection.mockResolvedValue(conn);
     await request(app).post('/api/medicines').set('Cookie', cookie()).send({ name: 'Fictional Relief', strength: '250 mg' }).expect(201);
-    expect(pool.execute.mock.calls[0][0]).toContain('INSERT INTO medicines');
-    expect(pool.execute.mock.calls[0][1]).toContain('Fictional Relief');
+    expect(conn.execute.mock.calls[2][0]).toContain('INSERT INTO medicines');
+    expect(conn.execute.mock.calls[2][1]).toContain('Fictional Relief');
 
-    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]);
-    await request(app).put('/api/medicines/501').set('Cookie', cookie()).send({ name: 'Fictional Relief Plus', isActive: false }).expect(200);
-    expect(pool.execute.mock.calls[1][0]).toContain('WHERE id = ?');
-    expect(pool.execute.mock.calls[1][1].at(-1)).toBe(501);
+    await request(app).put('/api/medicines/501').set('Cookie', cookie()).send({ name: 'Fictional Relief Plus' }).expect(200);
+    const update = conn.execute.mock.calls.find(([sql]) => sql.startsWith('UPDATE medicines SET'));
+    expect(update[0]).toContain('WHERE id = ?');
+    expect(update[1].at(-1)).toBe(501);
+    expect(update[1][9]).toBe(true);
+    expect(conn.commit).toHaveBeenCalledTimes(2);
   });
 
   test('legacy quick adjustment now requires a reviewed reconciliation and makes no database call', async () => {

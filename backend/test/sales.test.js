@@ -78,6 +78,18 @@ describe('transactional FEFO sales', () => {
     expect(conn.rollback).toHaveBeenCalledTimes(1);
   });
 
+  test('inactive catalogue medicines cannot be sold even when the pharmacy has stock', async () => {
+    const conn = connection({ batches: [] }); pool.getConnection.mockResolvedValue(conn);
+    await request(app).post('/api/sales').set('Cookie', `meditrack_session=${session()}`)
+      .send({ items: [{ medicineId: 5, quantity: 1 }] }).expect(409);
+
+    const eligibilityQuery = conn.execute.mock.calls.find(([sql]) => sql.includes('SELECT i.batch_id AS batchId'))[0];
+    expect(eligibilityQuery).toContain('JOIN medicines m ON m.id=b.medicine_id AND m.is_active=1');
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO sales'))).toBe(false);
+    expect(conn.execute.mock.calls.some(([sql]) => sql.includes('UPDATE inventory SET quantity_on_hand'))).toBe(false);
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+  });
+
   test('rolls back when eligible stock is unavailable', async () => {
     const conn = connection({ quantity: 1 }); pool.getConnection.mockResolvedValue(conn);
     await request(app).post('/api/sales').set('Cookie', `meditrack_session=${session()}`).send({ items: [{ medicineId: 5, quantity: 4 }] }).expect(409);

@@ -216,10 +216,12 @@ h1,h2,h3,p { margin-top: 0; }
 .reconciliation-reason { display: grid; gap: 6px; min-width: 155px; }
 .reconciliation-reason select,.reconciliation-reason input { min-height: 32px; max-width: 210px; padding: 5px 7px; border: 1px solid #ffffff14; border-radius: 7px; color: #e6e4ef; background: #11131e; font-size: 9px; }
 .reconciliation-positive { color: #5ad5ab; }
+.reconciliation-timeline { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; color: #a8adc1; font-size: 11px; }
+.reconciliation-timeline span { line-height: 1.5; }
 .reconciliation-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 16px; border-top: 1px solid #ffffff0b; }
 .reconciliation-stale-note { margin: 10px 16px; border-color: #f0818630; color: #f3b8bb; background: #f081860c; }
 .reconciliation-table { min-width: 930px; }
-@media (max-width: 700px) { .reconciliation-start-actions,.reconciliation-actions { align-items: stretch; flex-direction: column; }.reconciliation-start-actions > .field { width: 100%; }.reconciliation-actions .action-row { justify-content: flex-start; flex-wrap: wrap; }.reconciliation-filter { min-width: 140px; } }
+@media (max-width: 700px) { .reconciliation-start-actions,.reconciliation-actions { align-items: stretch; flex-direction: column; }.reconciliation-start-actions > .field { width: 100%; }.reconciliation-actions .action-row { justify-content: flex-start; flex-wrap: wrap; }.reconciliation-filter { min-width: 140px; }.reconciliation-timeline { flex-direction: column; gap: 4px; } }
 
 /* Phase 4: shared finish for operational and governance modules */
 .supplier-directory, .transfer-register, .storage-history, .forecast-history, .staff-directory, .audit-workspace, .notification-list, .reconciliation-sessions, .reconciliation-detail, .report-table { min-width: 0; overflow: hidden; }
@@ -800,3 +802,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .report-chart-panel .panel-heading h2 { font-size: 15px; }
   .report-table .table-toolbar { align-items: flex-start; gap: 8px; }
 }
+
+.medicine-status-filter { min-height: 38px; padding: 0 34px 0 12px; color: #d8d5e5; background: #151625; border: 1px solid #34344a; border-radius: 10px; outline: none; }
+.medicine-status-filter:focus-visible { border-color: #9c82ff; box-shadow: 0 0 0 3px #8b6cff35; }

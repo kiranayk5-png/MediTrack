@@ -25,7 +25,8 @@ function resolvePharmacy(req, supplied, required = false) {
 
 async function lockedSession(conn, sessionId) {
   const [rows] = await conn.execute(
-    `SELECT id,pharmacy_id AS pharmacyId,status,created_by AS createdBy
+    `SELECT id,pharmacy_id AS pharmacyId,status,created_by AS createdBy,
+            submitted_at AS submittedAt,created_at AS createdAt
      FROM inventory_reconciliation_sessions WHERE id=? FOR UPDATE`, [sessionId],
   );
   if (!rows.length) throw new AppError(404, 'Reconciliation session was not found.', 'RECONCILIATION_NOT_FOUND');
@@ -59,7 +60,7 @@ router.get('/', async (req, res, next) => {
     const query = z.object({
       page: z.coerce.number().int().min(1).default(1),
       limit: z.coerce.number().int().min(1).max(50).default(20),
-      status: z.enum(['draft', 'submitted', 'approved', 'rejected', 'stale']).optional(),
+      status: z.enum(['draft', 'submitted', 'approved', 'rejected', 'stale', 'cancelled']).optional(),
       pharmacyId: z.coerce.number().int().positive().safe().optional(),
     }).parse(req.query);
     const pharmacyId = resolvePharmacy(req, query.pharmacyId);
@@ -75,11 +76,12 @@ router.get('/', async (req, res, next) => {
         `SELECT s.id,s.pharmacy_id AS pharmacyId,p.name AS pharmacy,s.status,s.created_by AS createdBy,
                 creator.full_name AS createdByName,s.submitted_at AS submittedAt,s.reviewed_by AS reviewedBy,
                 reviewer.full_name AS reviewedByName,s.reviewed_at AS reviewedAt,s.review_note AS reviewNote,
+                s.cancelled_by AS cancelledBy,s.cancelled_at AS cancelledAt,canceller.full_name AS cancelledByName,
                 s.created_at AS createdAt,s.updated_at AS updatedAt,
                 COALESCE(summary.itemCount,0) AS itemCount,COALESCE(summary.countedCount,0) AS countedCount,
                 COALESCE(summary.discrepancyCount,0) AS discrepancyCount,COALESCE(summary.discrepancyUnits,0) AS discrepancyUnits
          FROM inventory_reconciliation_sessions s JOIN pharmacies p ON p.id=s.pharmacy_id
-         JOIN users creator ON creator.id=s.created_by LEFT JOIN users reviewer ON reviewer.id=s.reviewed_by
+         JOIN users creator ON creator.id=s.created_by LEFT JOIN users reviewer ON reviewer.id=s.reviewed_by LEFT JOIN users canceller ON canceller.id=s.cancelled_by
          LEFT JOIN (SELECT session_id,COUNT(*) AS itemCount,SUM(physical_quantity IS NOT NULL) AS countedCount,
                            SUM(discrepancy IS NOT NULL AND discrepancy<>0) AS discrepancyCount,
                            SUM(ABS(COALESCE(discrepancy,0))) AS discrepancyUnits
@@ -140,9 +142,10 @@ router.get('/:sessionId', async (req, res, next) => {
       `SELECT s.id,s.pharmacy_id AS pharmacyId,p.name AS pharmacy,s.status,s.created_by AS createdBy,
               creator.full_name AS createdByName,s.submitted_at AS submittedAt,s.reviewed_by AS reviewedBy,
               reviewer.full_name AS reviewedByName,s.reviewed_at AS reviewedAt,s.review_note AS reviewNote,
+              s.cancelled_by AS cancelledBy,s.cancelled_at AS cancelledAt,canceller.full_name AS cancelledByName,
               s.created_at AS createdAt,s.updated_at AS updatedAt
        FROM inventory_reconciliation_sessions s JOIN pharmacies p ON p.id=s.pharmacy_id
-       JOIN users creator ON creator.id=s.created_by LEFT JOIN users reviewer ON reviewer.id=s.reviewed_by
+       JOIN users creator ON creator.id=s.created_by LEFT JOIN users reviewer ON reviewer.id=s.reviewed_by LEFT JOIN users canceller ON canceller.id=s.cancelled_by
        WHERE s.id=?${pharmacyId ? ' AND s.pharmacy_id=?' : ''}`,
       pharmacyId ? [sessionId, pharmacyId] : [sessionId],
     );
@@ -276,7 +279,28 @@ router.post('/:sessionId/approve', allowRoles(...reviewerRoles), async (req, res
       `UPDATE inventory_reconciliation_sessions SET status='approved',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,review_note=NULL
        WHERE id=? AND status='submitted'`, [req.user.id, sessionId],
     );
-    await writeAudit(conn, { pharmacyId: session.pharmacyId, userId: req.user.id, action: 'inventory.reconciliation.approved', entityType: 'inventory_reconciliation', entityId: sessionId, details: { adjustedItems: items.filter((item) => Number(item.physicalQuantity) !== Number(item.systemQuantity)).length } });
+    const adjustments = items.filter((item) => Number(item.physicalQuantity) !== Number(item.systemQuantity));
+    await writeAudit(conn, {
+      pharmacyId: session.pharmacyId,
+      userId: req.user.id,
+      action: 'inventory.reconciliation.approved',
+      entityType: 'inventory_reconciliation',
+      entityId: sessionId,
+      details: {
+        requesterId: Number(session.createdBy),
+        requestedAt: session.createdAt,
+        submittedAt: session.submittedAt,
+        approverId: Number(req.user.id),
+        adjustments: adjustments.map((item) => ({
+          batchId: Number(item.batchId),
+          originalQuantity: Number(item.systemQuantity),
+          correctedQuantity: Number(item.physicalQuantity),
+          difference: calculateDiscrepancy(item.physicalQuantity, item.systemQuantity),
+          reasonCode: item.reasonCode,
+          reasonExplanation: item.reasonExplanation,
+        })),
+      },
+    });
     await conn.commit();
     res.json({ id: sessionId, status: 'approved', adjustedItems: items.filter((item) => Number(item.physicalQuantity) !== Number(item.systemQuantity)).length });
   } catch (error) { if (conn) { try { await conn.rollback(); } catch (_rollbackError) { /* connection already ended */ } } next(error); }
@@ -298,6 +322,41 @@ router.post('/:sessionId/reject', allowRoles(...reviewerRoles), async (req, res,
     await writeAudit(conn, { pharmacyId: session.pharmacyId, userId: req.user.id, action: 'inventory.reconciliation.rejected', entityType: 'inventory_reconciliation', entityId: sessionId, details: { reason: body.reason } });
     await conn.commit();
     res.json({ id: sessionId, status: 'rejected' });
+  } catch (error) { if (conn) { try { await conn.rollback(); } catch (_rollbackError) { /* connection already ended */ } } next(error); }
+  finally { conn?.release(); }
+});
+
+router.post('/:sessionId/cancel', allowRoles(...countRoles), async (req, res, next) => {
+  let conn;
+  try {
+    const sessionId = z.coerce.number().int().positive().safe().parse(req.params.sessionId);
+    conn = await pool.getConnection(); await conn.beginTransaction();
+    const session = await lockedSession(conn, sessionId); enforceSessionScope(req, session);
+    if (Number(session.createdBy) !== Number(req.user.id)) {
+      throw new AppError(403, 'Only the person who requested this reconciliation can cancel it.', 'RECONCILIATION_OWNER_REQUIRED');
+    }
+    if (!['draft', 'submitted'].includes(session.status)) {
+      throw new AppError(409, 'Only draft or pending reconciliations can be cancelled.', 'INVALID_RECONCILIATION_STATE');
+    }
+    const [updated] = await conn.execute(
+      `UPDATE inventory_reconciliation_sessions
+       SET status='cancelled',cancelled_by=?,cancelled_at=CURRENT_TIMESTAMP
+       WHERE id=? AND pharmacy_id=? AND status IN ('draft','submitted')`,
+      [req.user.id, sessionId, session.pharmacyId],
+    );
+    if (updated.affectedRows !== 1) {
+      throw new AppError(409, 'This reconciliation has already changed and was not cancelled.', 'INVALID_RECONCILIATION_STATE');
+    }
+    await writeAudit(conn, {
+      pharmacyId: session.pharmacyId,
+      userId: req.user.id,
+      action: 'inventory.reconciliation.cancelled',
+      entityType: 'inventory_reconciliation',
+      entityId: sessionId,
+      details: { previousStatus: session.status, requesterId: Number(session.createdBy) },
+    });
+    await conn.commit();
+    res.json({ id: sessionId, status: 'cancelled' });
   } catch (error) { if (conn) { try { await conn.rollback(); } catch (_rollbackError) { /* connection already ended */ } } next(error); }
   finally { conn?.release(); }
 });
